@@ -17,6 +17,11 @@ from core.models.base import Order, Trade, Asset
 from market.exchange.matching_engine import MatchingEngine
 from market.agents.base_agent import BaseAgent
 
+from blockchain.chain import Blockchain
+from blockchain.block import Trade as BlockchainTrade
+import time
+
+
 class SimulationEvent:
     def __init__(self, timestamp: datetime, event_type: str, data: Any):
         self.timestamp = timestamp
@@ -55,6 +60,10 @@ class MarketSimulation:
         # Setup logging
         self.logger = logging.getLogger(__name__)
         self.logger.setLevel(logging.INFO)
+        # Blockchain integration
+        self.blockchain = Blockchain(difficulty=3, consensus_type="bft")
+        self.logger.info("Blockchain initialized for trade recording")
+    
     
     def add_exchange(self, symbol: str) -> None:
         """Add a new exchange for a symbol."""
@@ -86,6 +95,25 @@ class MarketSimulation:
         for trade in trades:
             self.trades.append(trade)
             self._notify_agents_of_trade(trade)
+            
+            # Record on blockchain
+            blockchain_trade = BlockchainTrade(
+                trade_id=f"trade_{int(time.time() * 1000)}_{trade.symbol}",
+                timestamp=time.time(),
+                symbol=trade.symbol,
+                price=float(trade.price),
+                quantity=float(trade.quantity),
+                buyer_id=str(trade.buyer_id),
+                seller_id=str(trade.seller_id),
+                trade_type="market"
+            )
+            self.blockchain.add_trade(blockchain_trade)
+            
+            # Create block every 10 trades
+            if len(self.blockchain.pending_trades) >= 10:
+                block = self.blockchain.create_block("simulation_validator")
+                self.blockchain.add_block(block, mine=False)  # No mining in simulation for speed
+                self.logger.info(f"Blockchain block #{len(self.blockchain.chain)-1} created with {len(block.trades)} trades")
         
         return trades
     
@@ -200,7 +228,7 @@ class MarketSimulation:
         new_volatility = event_data['new_volatility']
         self.logger.info(f"Volatility change to {new_volatility} for {symbol}")
         # Implement volatility change logic
-    
+        
     def _get_simulation_results(self) -> Dict[str, Any]:
         """Compile and return simulation results."""
         return {
@@ -208,10 +236,12 @@ class MarketSimulation:
             'end_time': self.end_time,
             'trades': self.trades,
             'metrics': self.metrics,
+            'blockchain_stats': self.blockchain.get_statistics(),
             'final_state': {
                 'agents': {
                     agent_id: agent.get_portfolio_summary({})
                     for agent_id, agent in self.agents.items()
-                }
+                },
+                'blockchain_valid': self.blockchain.is_chain_valid()
             }
-        } 
+        }
